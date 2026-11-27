@@ -1716,4 +1716,255 @@ renderAdvisorTab = function () {
   state.bootstrap.elements = origElements;
   return html;
 };
+// --- AI Chat Advisor (OpenRouter + Gemini) ---
+(function initAIChatWidget() {
+  const aiState = {
+    open: false,
+    showSettings: false,
+    loading: false,
+    provider: localStorage.getItem('fpl_ai_provider') || 'openrouter',
+    openrouterKey: localStorage.getItem('fpl_or_key') || '',
+    geminiKey: localStorage.getItem('fpl_gem_key') || '',
+    model: localStorage.getItem('fpl_ai_model') || 'google/gemini-2.5-flash',
+    messages: []
+  };
+
+  function buildSquadContext() {
+    if (!state.picksData || !state.bootstrap) {
+      return 'أنت خبير فانتازي الدوري الإنجليزي (FPL). أجب بالعربية بشكل مباشر وعملي.';
+    }
+    const teamsMap = Object.fromEntries(state.bootstrap.teams.map((t) => [t.id, t.short_name]));
+    const elemsMap = Object.fromEntries(state.bootstrap.elements.map((e) => [e.id, e]));
+    const posMap = { 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+
+    const squadLines = state.picksData.picks.map((p) => {
+      const el = elemsMap[p.element];
+      if (!el) return '';
+      const role = p.position <= 11 ? 'أساسي' : 'دكة';
+      const cap = p.is_captain ? ' (كابتن)' : p.is_vice_captain ? ' (نائب)' : '';
+      return `- ${el.web_name} (${posMap[el.element_type]} - ${teamsMap[el.team]}) | £${(el.now_cost / 10).toFixed(1)}m | فورمة: ${el.form} | نقاط: ${el.total_points} | ${role}${cap}`;
+    }).filter(Boolean).join('\n');
+
+    const bank = ((state.picksData.entry_history?.bank || 0) / 10).toFixed(1);
+    const val = ((state.picksData.entry_history?.value || 0) / 10).toFixed(1);
+
+    return `أنت مستشار محترف في فانتازي الدوري الإنجليزي (FPL). أجب باللغة العربية بأسلوب مباشر وعملي ومختصر.
+معلومات المستخدم الحالية (الجولة ${state.currentGW}):
+- قيمة الفريق: £${val}m | البنك المتاح: £${bank}m
+- التشكيلة:
+${squadLines}`;
+  }
+
+  function renderAI() {
+    let root = document.getElementById('fpl-ai-root');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'fpl-ai-root';
+      document.body.appendChild(root);
+    }
+
+    const activeKey = aiState.provider === 'gemini' ? aiState.geminiKey : aiState.openrouterKey;
+    const presetModels = aiState.provider === 'gemini'
+      ? ['gemini-2.5-flash', 'gemini-2.5-pro']
+      : ['google/gemini-2.5-flash', 'deepseek/deepseek-chat', 'anthropic/claude-3.5-sonnet', 'openai/gpt-4o-mini'];
+
+    root.innerHTML = `
+      <button id="ai-fab-btn" style="position:fixed;bottom:82px;left:16px;z-index:9998;background:linear-gradient(135deg,#00ff87,#00c896);color:#06141b;border:none;border-radius:999px;padding:12px 16px;font-weight:800;font-size:14px;box-shadow:0 6px 20px rgba(0,255,135,0.35);cursor:pointer;">
+        🤖 مستشار AI
+      </button>
+      ${aiState.open ? `
+      <div style="position:fixed;inset:0;z-index:9999;background:rgba(5,10,20,0.92);display:flex;flex-direction:column;font-family:inherit;color:#fff;direction:rtl;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#0f172a;border-bottom:1px solid #1e293b;">
+          <div style="font-weight:800;font-size:16px;">🤖 المستشار الذكي (${aiState.provider === 'gemini' ? 'Gemini' : 'OpenRouter'})</div>
+          <div style="display:flex;gap:8px;">
+            <button id="ai-toggle-settings" style="background:#1e293b;color:#fff;border:1px solid #334155;border-radius:8px;padding:6px 10px;cursor:pointer;">⚙️ الإعدادات</button>
+            <button id="ai-close-btn" style="background:#ef4444;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer;">✕</button>
+          </div>
+        </div>
+
+        ${aiState.showSettings ? `
+        <div style="padding:14px 16px;background:#111827;border-bottom:1px solid #1e293b;display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:4px;">المزوّد (Provider):</label>
+            <select id="ai-provider-sel" style="width:100%;padding:8px;border-radius:8px;background:#1e293b;color:#fff;border:1px solid #334155;">
+              <option value="openrouter" ${aiState.provider === 'openrouter' ? 'selected' : ''}>OpenRouter</option>
+              <option value="gemini" ${aiState.provider === 'gemini' ? 'selected' : ''}>Google Gemini (AI Studio)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:4px;">مفتاح API (${aiState.provider === 'gemini' ? 'Gemini Key' : 'OpenRouter Key'}):</label>
+            <input id="ai-key-input" type="password" value="${activeKey}" placeholder="الصق مفتاح الـ API هنا..." style="width:100%;padding:8px;border-radius:8px;background:#1e293b;color:#fff;border:1px solid #334155;box-sizing:border-box;" />
+          </div>
+          <div>
+            <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:4px;">النموذج (اختر أو اكتب اسمه يدوياً):</label>
+            <input id="ai-model-input" type="text" value="${aiState.model}" list="ai-models-list" style="width:100%;padding:8px;border-radius:8px;background:#1e293b;color:#fff;border:1px solid #334155;box-sizing:border-box;" />
+            <datalist id="ai-models-list">
+              ${presetModels.map((m) => `<option value="${m}"></option>`).join('')}
+            </datalist>
+          </div>
+          <button id="ai-save-settings" style="background:#00ff87;color:#06141b;border:none;border-radius:8px;padding:10px;font-weight:800;cursor:pointer;">حفظ الإعدادات</button>
+        </div>` : ''}
+
+        <div id="ai-chat-body" style="flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          ${aiState.messages.length === 0 ? `
+            <div style="text-align:center;color:#94a3b8;margin-top:20px;font-size:14px;">
+              اسألني عن تشكيلتك، الكابتن، أو الانتقالات!
+              <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px;">
+                <button class="ai-quick" data-q="قيّم تشكيلتي الحالية ومنو أضعف لاعب لازم أبيعه؟" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:999px;padding:8px 12px;font-size:12px;cursor:pointer;">قيّم تشكيلتي</button>
+                <button class="ai-quick" data-q="منو أفضل خيار للكابتن في تشكيلتي للجولة القادمة؟" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:999px;padding:8px 12px;font-size:12px;cursor:pointer;">منو أكبتن؟</button>
+              </div>
+            </div>
+          ` : aiState.messages.map((m) => `
+            <div style="align-self:${m.role === 'user' ? 'flex-start' : 'flex-end'};max-width:88%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.6;font-size:14px;background:${m.role === 'user' ? '#0ea5e9' : '#1e293b'};color:#fff;">
+              ${m.content.replace(/</g, '&lt;')}
+            </div>
+          `).join('')}
+          ${aiState.loading ? '<div style="color:#00ff87;font-size:13px;">جاري التحليل...</div>' : ''}
+        </div>
+
+        <div style="padding:12px;background:#0f172a;border-top:1px solid #1e293b;display:flex;gap:8px;">
+          <input id="ai-msg-input" type="text" placeholder="اكتب سؤالك هنا..." style="flex:1;padding:10px 12px;border-radius:10px;background:#1e293b;color:#fff;border:1px solid #334155;font-size:14px;" />
+          <button id="ai-send-btn" style="background:#00ff87;color:#06141b;border:none;border-radius:10px;padding:0 16px;font-weight:800;cursor:pointer;">إرسال</button>
+        </div>
+      </div>` : ''}
+    `;
+
+    document.getElementById('ai-fab-btn').onclick = () => { aiState.open = true; if (!activeKey) aiState.showSettings = true; renderAI(); };
+    if (!aiState.open) return;
+
+    document.getElementById('ai-close-btn').onclick = () => { aiState.open = false; renderAI(); };
+    document.getElementById('ai-toggle-settings').onclick = () => { aiState.showSettings = !aiState.showSettings; renderAI(); };
+
+    if (aiState.showSettings) {
+      document.getElementById('ai-provider-sel').onchange = (e) => {
+        aiState.provider = e.target.value;
+        aiState.model = aiState.provider === 'gemini' ? 'gemini-2.5-flash' : 'google/gemini-2.5-flash';
+        renderAI();
+      };
+      document.getElementById('ai-save-settings').onclick = () => {
+        const keyVal = document.getElementById('ai-key-input').value.trim();
+        const modelVal = document.getElementById('ai-model-input').value.trim();
+        if (aiState.provider === 'gemini') {
+          aiState.geminiKey = keyVal;
+          localStorage.setItem('fpl_gem_key', keyVal);
+        } else {
+          aiState.openrouterKey = keyVal;
+          localStorage.setItem('fpl_or_key', keyVal);
+        }
+        aiState.model = modelVal;
+        localStorage.setItem('fpl_ai_provider', aiState.provider);
+        localStorage.setItem('fpl_ai_model', modelVal);
+        aiState.showSettings = false;
+        renderAI();
+      };
+    }
+
+    async function sendMessage(text) {
+      const msg = (text || '').trim();
+      if (!msg || aiState.loading) return;
+      const key = aiState.provider === 'gemini' ? aiState.geminiKey : aiState.openrouterKey;
+      if (!key) { aiState.showSettings = true; renderAI(); return; }
+
+      aiState.messages.push({ role: 'user', content: msg });
+      aiState.loading = true;
+      renderAI();
+
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: aiState.provider,
+            apiKey: key,
+            model: aiState.model,
+            systemPrompt: buildSquadContext(),
+            messages: aiState.messages.slice(-8)
+          })
+        });
+        const data = await res.json();
+        aiState.messages.push({ role: 'assistant', content: data.reply || ('خطأ: ' + (data.error || 'غير معروف')) });
+      } catch (err) {
+        aiState.messages.push({ role: 'assistant', content: 'تعذر الاتصال: ' + err.message });
+      } finally {
+        aiState.loading = false;
+        renderAI();
+        const body = document.getElementById('ai-chat-body');
+        if (body) body.scrollTop = body.scrollHeight;
+      }
+    }
+
+    document.getElementById('ai-send-btn').onclick = () => sendMessage(document.getElementById('ai-msg-input').value);
+    document.getElementById('ai-msg-input').onkeydown = (e) => { if (e.key === 'Enter') sendMessage(e.target.value); };
+    document.querySelectorAll('.ai-quick').forEach((btn) => { btn.onclick = () => sendMessage(btn.dataset.q); });
+  }
+
+  renderAI();
+})();
+// --- Auto-Inject Official Premier League Player Photos ---
+(function initPlayerPhotos() {
+  let nameMap = null;
+  let scheduled = false;
+
+  function buildNameMap() {
+    if (!state?.bootstrap?.elements) return null;
+    if (nameMap) return nameMap;
+    nameMap = new Map();
+    for (const el of state.bootstrap.elements) {
+      if (el.web_name && el.code) {
+        // Prefer higher-minutes player if two players share the exact same short name
+        const existing = nameMap.get(el.web_name);
+        if (!existing || (el.minutes || 0) > (existing.minutes || 0)) {
+          nameMap.set(el.web_name, el);
+        }
+      }
+    }
+    return nameMap;
+  }
+
+  function injectPhotos() {
+    scheduled = false;
+    const map = buildNameMap();
+    if (!map) return;
+
+    const candidates = document.querySelectorAll('div, span, strong, b, td, h3, h4');
+    for (const node of candidates) {
+      if (node.dataset.photoAdded || node.children.length > 0) continue;
+      const text = node.textContent.trim();
+      if (text.length < 3 || text.length > 25) continue;
+
+      const player = map.get(text);
+      if (!player) continue;
+
+      node.dataset.photoAdded = '1';
+      const imgUrl = `https://resources.premierleague.com/premierleague/photos/players/110x140/p${player.code}.png`;
+      const isCentered = getComputedStyle(node).textAlign === 'center' || getComputedStyle(node.parentElement).textAlign === 'center';
+
+      const img = document.createElement('img');
+      img.src = imgUrl;
+      img.alt = player.web_name;
+      img.loading = 'lazy';
+      img.onerror = function () { this.remove(); };
+
+      if (isCentered) {
+        // Pitch card style (portrait above name)
+        img.style.cssText = 'display:block;width:44px;height:44px;object-fit:cover;object-position:top;border-radius:50%;margin:2px auto 4px;background:rgba(255,255,255,0.08);border:1.5px solid rgba(0,255,135,0.45);';
+        node.parentElement.insertBefore(img, node);
+      } else {
+        // List/Table style (mini avatar next to name)
+        img.style.cssText = 'display:inline-block;width:26px;height:26px;object-fit:cover;object-position:top;border-radius:50%;vertical-align:middle;margin-left:6px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);';
+        node.prepend(img);
+      }
+    }
+  }
+
+  const observer = new MutationObserver(() => {
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(injectPhotos);
+    }
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+  setTimeout(injectPhotos, 1000);
+})();
 

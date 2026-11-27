@@ -1967,4 +1967,67 @@ ${squadLines}`;
   observer.observe(document.body, { childList: true, subtree: true });
   setTimeout(injectPhotos, 1000);
 })();
+// --- Upgrade AI Context: Add Next 3 Fixtures, Injuries & Top Targets ---
+(function upgradeAIContext() {
+  const _origFetch = window.fetch;
+  window.fetch = async function (url, options) {
+    if (url === '/api/chat' && options && options.body && state?.picksData && state?.bootstrap) {
+      try {
+        const body = JSON.parse(options.body);
+        const teamsMap = Object.fromEntries(state.bootstrap.teams.map((t) => [t.id, t.short_name]));
+        const elemsMap = Object.fromEntries(state.bootstrap.elements.map((e) => [e.id, e]));
+        const posMap = { 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+        const fixtures = state.fixtures || [];
+        const nextGW = (state.currentGW || 1) + 1;
+
+        function getNext3(teamId) {
+          const upcoming = fixtures
+            .filter((f) => !f.finished && f.event && (f.team_h === teamId || f.team_a === teamId))
+            .sort((a, b) => a.event - b.event)
+            .slice(0, 3);
+          if (!upcoming.length) return 'غير متاح';
+          return upcoming.map((f) => {
+            const isHome = f.team_h === teamId;
+            const opp = teamsMap[isHome ? f.team_a : f.team_h] || '?';
+            const diff = isHome ? f.team_h_difficulty : f.team_a_difficulty;
+            return `GW${f.event}: ${opp}(${isHome ? 'H' : 'A'}, صعوبة ${diff})`;
+          }).join(' | ');
+        }
+
+        const squadLines = state.picksData.picks.map((p) => {
+          const el = elemsMap[p.element];
+          if (!el) return '';
+          const role = p.position <= 11 ? 'أساسي' : 'دكة';
+          const cap = p.is_captain ? ' [كابتن]' : p.is_vice_captain ? ' [نائب]' : '';
+          const status = el.status !== 'a' ? ` [تنبيه: ${el.news || 'مصاب/غير مؤكد'}]` : '';
+          return `- ${el.web_name} (${posMap[el.element_type]} - ${teamsMap[el.team]}) | £${(el.now_cost / 10).toFixed(1)}m | فورمة: ${el.form} | دقائق: ${el.minutes} | ${role}${cap}${status} | المباريات: ${getNext3(el.team)}`;
+        }).filter(Boolean).join('\n');
+
+        const minMins = Math.max(90, ((state.currentGW || 1) - 1) * 45);
+        const topTargets = [...state.bootstrap.elements]
+          .filter((e) => e.status === 'a' && (e.minutes || 0) >= minMins)
+          .sort((a, b) => (parseFloat(b.form) || 0) - (parseFloat(a.form) || 0))
+          .slice(0, 10)
+          .map((e) => `- ${e.web_name} (${posMap[e.element_type]} - ${teamsMap[e.team]}) | £${(e.now_cost / 10).toFixed(1)}m | فورمة: ${e.form} | القادم: ${getNext3(e.team)}`)
+          .join('\n');
+
+        const bank = ((state.picksData.entry_history?.bank || 0) / 10).toFixed(1);
+        const val = ((state.picksData.entry_history?.value || 0) / 10).toFixed(1);
+
+        body.systemPrompt = `أنت مستشار محترف في فانتازي الدوري الإنجليزي (FPL). أجب بالعربية بأسلوب مباشر وعملي ومبني فقط على البيانات الحقيقية التالية (لا تخمّن مباريات من عندك).
+معلومات الفريق (الجولة الحالية: ${state.currentGW} | الجولة القادمة: ${nextGW}):
+- قيمة الفريق: £${val}m | البنك المتاح: £${bank}m
+
+تشكيلة المستخدم ومباريات كل لاعب القادمة (H=ملعبه، A=خارج ملعبه، الصعوبة من 1 سهل إلى 5 صعب):
+${squadLines}
+
+أبرز 10 لاعبين في فورمة عالية حالياً كخيارات انتقال محتملة:
+${topTargets}`;
+
+        options = { ...options, body: JSON.stringify(body) };
+      } catch (e) {}
+    }
+    return _origFetch.call(this, url, options);
+  };
+})();
 

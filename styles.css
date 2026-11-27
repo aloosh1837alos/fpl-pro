@@ -1,0 +1,102 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
+
+:root {
+  --bg-main: #0b1120;
+  --bg-card: #111827;
+  --bg-card-hover: #1e293b;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --fpl-green: #00ff87;
+  --fpl-cyan: #04f5ff;
+  --fpl-purple: #38003c;
+  --fpl-pink: #e90052;
+}
+
+* {
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: #f1f5f9;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0b1120; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 99px; }
+
+/* Pitch Graphic */
+.pitch-bg {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(0, 255, 135, 0.12), transparent 55%),
+    repeating-linear-gradient(
+      180deg,
+      #0c4a2e 0px,
+      #0c4a2e 52px,
+      #0f5736 52px,
+      #0f5736 104px
+    );
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  position: relative;
+}
+
+.pitch-bg::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+
+/* FDR Color Badges */
+.fdr-1 { background: #01fc7a; color: #052e16; }
+.fdr-2 { background: #00ff87; color: #052e16; }
+.fdr-3 { background: #e7e7e7; color: #0f172a; }
+.fdr-4 { background: #ff1751; color: #ffffff; }
+.fdr-5 { background: #80072d; color: #ffffff; }
+.fdr-blank { background: #1e293b; color: #94a3b8; border: 1px dashed #475569; }
+.fdr-dgw { background: linear-gradient(135deg, #00ff87, #04f5ff); color: #052e16; font-weight: 800; }
+
+/* Glass Cards */
+.glass-card {
+  background: rgba(17, 24, 39, 0.85);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(10px);
+}
+
+/* Tab active state */
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(0, 255, 135, 0.16), rgba(4, 245, 255, 0.05));
+  border-right: 3px solid #00ff87;
+  color: #00ff87;
+}
+
+.mobile-tab.active {
+  color: #00ff87;
+}
+
+/* Pulse dot */
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.25); }
+}
+.live-dot {
+  animation: livePulse 1.5s infinite;
+}
+
+/* Player card hover */
+.player-card {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.player-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+}

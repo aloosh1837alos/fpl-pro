@@ -1677,4 +1677,43 @@ window.changeTeamId = function () {
   state.activeTab = 'squad';
   render();
 };
+// --- Smart Advisor Fix: Filter out low-minute players & cap xGI outliers ---
+function calcPlayerScore(player) {
+  const minRequiredMins = Math.max(90, (state.currentGW - 1) * 45);
+  const mins = player.minutes || 0;
+  const form = parseFloat(player.form) || 0;
+  const epNext = parseFloat(player.ep_next) || 0;
+  const xgi = Math.min(1.2, parseFloat(player.expected_goal_involvements_per_90) || 0);
+  const next5 = getPlayerNextFixtures(player.team, 5);
+  const avgFDR = next5.reduce((s, x) => s + x.avgDiff, 0) / (next5.length || 1);
+  const fdrScore = Math.max(0, (5 - avgFDR) * 10);
+
+  const availMult =
+    player.status === 'a'
+      ? 1
+      : player.chance_of_playing_next_round != null
+      ? player.chance_of_playing_next_round / 100
+      : 0.4;
+
+  // Heavy penalty if player isn't a regular starter
+  const minsMult = mins >= minRequiredMins ? 1 : Math.max(0.15, mins / minRequiredMins);
+  const ptsPerGame = parseFloat(player.points_per_game) || 0;
+
+  const raw = (form * 5 + epNext * 4.5 + ptsPerGame * 3.5 + xgi * 18 + fdrScore) * availMult * minsMult;
+  return Math.min(99, Math.max(5, Math.round(raw)));
+}
+
+const _origRenderAdvisorTab = renderAdvisorTab;
+renderAdvisorTab = function () {
+  if (!state.picksData) return renderConnectPrompt();
+  const minRequiredMins = Math.max(90, (state.currentGW - 1) * 45);
+  const origElements = state.bootstrap.elements;
+  // Temporarily filter pool to nailed starters only for advisor suggestions
+  state.bootstrap.elements = origElements.filter(
+    (p) => (p.minutes || 0) >= minRequiredMins && (parseFloat(p.form) || 0) >= 2.0
+  );
+  const html = _origRenderAdvisorTab();
+  state.bootstrap.elements = origElements;
+  return html;
+};
 

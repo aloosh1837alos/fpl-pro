@@ -2143,4 +2143,113 @@ ${tcCandidates}
   });
   obs.observe(document.body, { childList: true, subtree: true });
 })();
+// --- Final Unified AI Context (6 GWs + Chips + Injuries + Top Targets) ---
+(function initUnifiedAIContext() {
+  let cachedTeam = null;
+  let cachedChips = null;
+
+  async function getUsedChips(teamId) {
+    if (!teamId) return [];
+    if (cachedTeam === teamId && cachedChips) return cachedChips;
+    try {
+      const r = await fetch(`/api/fpl?endpoint=entry/${teamId}/history/`);
+      const d = await r.json();
+      cachedTeam = teamId;
+      cachedChips = Array.isArray(d.chips) ? d.chips : [];
+      return cachedChips;
+    } catch {
+      return [];
+    }
+  }
+
+  const _prevFetch = window.fetch;
+  window.fetch = async function (url, options) {
+    if (url === '/api/chat' && options && options.body && state?.picksData && state?.bootstrap) {
+      try {
+        const body = JSON.parse(options.body);
+        const used = await getUsedChips(state.teamId);
+        const usedNames = used.map((c) => c.name);
+        const chipLabels = {
+          '3xc': 'Triple Captain (تريبل كابتن)',
+          'bboost': 'Bench Boost (بنش بوست)',
+          'freehit': 'Free Hit (فري هيت)',
+          'wildcard': 'Wildcard (وايلد كارد)'
+        };
+
+        const usedText = used.length
+          ? used.map((c) => `${chipLabels[c.name] || c.name} في GW${c.event}`).join('، ')
+          : 'لم يتم استخدام أي خاصية بعد';
+
+        const remaining = Object.keys(chipLabels)
+          .filter((k) => !usedNames.includes(k))
+          .map((k) => chipLabels[k]);
+
+        const teamsMap = Object.fromEntries(state.bootstrap.teams.map((t) => [t.id, t.short_name]));
+        const elemsMap = Object.fromEntries(state.bootstrap.elements.map((e) => [e.id, e]));
+        const posMap = { 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+        const fixtures = state.fixtures || [];
+        const startGW = (state.currentGW || 1) + 1;
+        const endGW = startGW + 5;
+
+        function getNext6(teamId) {
+          const gwList = [];
+          for (let gw = startGW; gw <= endGW; gw++) {
+            const matches = fixtures.filter(
+              (f) => f.event === gw && (f.team_h === teamId || f.team_a === teamId)
+            );
+            if (!matches.length) {
+              gwList.push(`GW${gw}: BLANK`);
+            } else {
+              const str = matches.map((f) => {
+                const isH = f.team_h === teamId;
+                const opp = teamsMap[isH ? f.team_a : f.team_h] || '?';
+                const diff = isH ? f.team_h_difficulty : f.team_a_difficulty;
+                return `${opp}(${isH ? 'H' : 'A'},${diff})`;
+              }).join('+');
+              gwList.push(`GW${gw}:${matches.length > 1 ? '[DGW] ' : ''}${str}`);
+            }
+          }
+          return gwList.join(' | ');
+        }
+
+        const squadLines = state.picksData.picks.map((p) => {
+          const el = elemsMap[p.element];
+          if (!el) return '';
+          const role = p.position <= 11 ? 'أساسي' : 'دكة';
+          const cap = p.is_captain ? ' [كابتن]' : p.is_vice_captain ? ' [نائب]' : '';
+          const status = el.status !== 'a' ? ` [تنبيه: ${el.news || 'مصاب/غير مؤكد'}]` : '';
+          return `- ${el.web_name} (${posMap[el.element_type]} - ${teamsMap[el.team]}) | £${(el.now_cost / 10).toFixed(1)}m | فورمة: ${el.form} | دقائق: ${el.minutes} | ${role}${cap}${status}\n  المباريات: ${getNext6(el.team)}`;
+        }).filter(Boolean).join('\n');
+
+        const minMins = Math.max(90, ((state.currentGW || 1) - 1) * 45);
+        const topTargets = [...state.bootstrap.elements]
+          .filter((e) => e.status === 'a' && (e.minutes || 0) >= minMins)
+          .sort((a, b) => (parseFloat(b.form) || 0) - (parseFloat(a.form) || 0))
+          .slice(0, 10)
+          .map((e) => `- ${e.web_name} (${posMap[e.element_type]} - ${teamsMap[e.team]}) | £${(e.now_cost / 10).toFixed(1)}m | فورمة: ${e.form} | ${getNext6(e.team)}`)
+          .join('\n');
+
+        const bank = ((state.picksData.entry_history?.bank || 0) / 10).toFixed(1);
+        const val = ((state.picksData.entry_history?.value || 0) / 10).toFixed(1);
+
+        body.systemPrompt = `أنت مستشار محترف في فانتازي الدوري الإنجليزي (FPL). أجب بالعربية بأسلوب مباشر وعملي ومبني فقط على البيانات الحقيقية التالية.
+معلومات الفريق (الجولة الحالية: ${state.currentGW} | جدول التحليل: GW${startGW} إلى GW${endGW}):
+- قيمة الفريق: £${val}m | البنك المتاح: £${bank}m
+- الخواص المستخدمة سابقاً: ${usedText}
+- الخواص المتبقية حالياً: ${remaining.length ? remaining.join('، ') : 'لا توجد خواص متبقية'}
+
+تشكيلة المستخدم ومباريات الـ 6 جولات القادمة (H=ملعبه، A=خارج ملعبه، الرقم 1-2 سهل و4-5 صعب، DGW=جولة مزدوجة، BLANK=لا مباراة):
+${squadLines}
+
+أبرز 10 لاعبين في فورمة عالية حالياً كخيارات انتقال:
+${topTargets}`;
+
+        options = { ...options, body: JSON.stringify(body) };
+        // Use ?v=2 to bypass the older fetch wrappers cleanly
+        return _prevFetch.call(this, '/api/chat?v=2', options);
+      } catch (e) {}
+    }
+    return _prevFetch.call(this, url, options);
+  };
+})();
 

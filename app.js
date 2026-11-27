@@ -1668,3 +1668,13 @@ function render() {
 
 // Start App
 initApp();
+window.changeTeamId = function () {
+  localStorage.removeItem('fpl_team_id');
+  state.teamId = '';
+  state.entry = null;
+  state.picksData = null;
+  state.liveData = null;
+  state.activeTab = 'squad';
+  render();
+};
+

@@ -2030,4 +2030,117 @@ ${topTargets}`;
     return _origFetch.call(this, url, options);
   };
 })();
+// --- Chips Strategy & Triple Captain Analyzer (Next 6 GWs + DGW/BGW) ---
+(function initChipsAdvisor() {
+  let cachedHistoryTeamId = null;
+  let cachedChips = null;
+
+  async function getUsedChips(teamId) {
+    if (!teamId) return [];
+    if (cachedHistoryTeamId === teamId && cachedChips) return cachedChips;
+    try {
+      const r = await fetch(`/api/fpl?endpoint=entry/${teamId}/history/`);
+      const d = await r.json();
+      cachedHistoryTeamId = teamId;
+      cachedChips = Array.isArray(d.chips) ? d.chips : [];
+      return cachedChips;
+    } catch {
+      return [];
+    }
+  }
+
+  const _prevFetch = window.fetch;
+  window.fetch = async function (url, options) {
+    if (url === '/api/chat' && options && options.body && state?.picksData && state?.bootstrap) {
+      try {
+        const body = JSON.parse(options.body);
+        const used = await getUsedChips(state.teamId);
+        const usedNames = used.map((c) => c.name);
+        const chipLabels = {
+          '3xc': 'Triple Captain (تريبل كابتن)',
+          'bboost': 'Bench Boost (بنش بوست)',
+          'freehit': 'Free Hit (فري هيت)',
+          'wildcard': 'Wildcard (وايلد كارد)'
+        };
+
+        const usedText = used.length
+          ? used.map((c) => `${chipLabels[c.name] || c.name} في GW${c.event}`).join('، ')
+          : 'لم يتم استخدام أي خاصية بعد';
+
+        const remaining = Object.keys(chipLabels)
+          .filter((k) => !usedNames.includes(k))
+          .map((k) => chipLabels[k]);
+
+        const teamsMap = Object.fromEntries(state.bootstrap.teams.map((t) => [t.id, t.short_name]));
+        const elemsMap = Object.fromEntries(state.bootstrap.elements.map((e) => [e.id, e]));
+        const fixtures = state.fixtures || [];
+        const startGW = (state.currentGW || 1) + 1;
+        const endGW = startGW + 5;
+
+        // Scan next 6 GWs for each squad player (spot DGW, BGW, and easy home fixtures)
+        const tcCandidates = state.picksData.picks.map((p) => {
+          const el = elemsMap[p.element];
+          if (!el) return '';
+          const gwSummary = [];
+          for (let gw = startGW; gw <= endGW; gw++) {
+            const matches = fixtures.filter(
+              (f) => f.event === gw && (f.team_h === el.team || f.team_a === el.team)
+            );
+            if (matches.length === 0) {
+              gwSummary.push(`GW${gw}: BLANK`);
+            } else {
+              const str = matches.map((f) => {
+                const isH = f.team_h === el.team;
+                const opp = teamsMap[isH ? f.team_a : f.team_h] || '?';
+                const diff = isH ? f.team_h_difficulty : f.team_a_difficulty;
+                return `${opp}(${isH ? 'H' : 'A'},${diff})`;
+              }).join('+');
+              gwSummary.push(`GW${gw}:${matches.length > 1 ? ' [DGW!] ' : ' '}${str}`);
+            }
+          }
+          return `- ${el.web_name} (${teamsMap[el.team]} | فورمة ${el.form}): ${gwSummary.join(' | ')}`;
+        }).filter(Boolean).join('\n');
+
+        body.systemPrompt = (body.systemPrompt || '') + `
+
+=== حالة الخواص (Chips) وجدول الـ 6 جولات القادمة (GW${startGW} إلى GW${endGW}) ===
+- الخواص المستخدمة سابقاً: ${usedText}
+- الخواص المتبقية حالياً: ${remaining.length ? remaining.join('، ') : 'لا توجد خواص متبقية'}
+- جدول لاعبي التشكيلة للـ 6 جولات القادمة (ملاحظة: DGW = جولة مزدوجة، BLANK = لا توجد مباراة، الرقم 1-2 سهل، 4-5 صعب):
+${tcCandidates}
+
+تعليمات إضافية للخواص:
+- عند السؤال عن Triple Captain، رشّح أفضل لاعب وأفضل جولة محددة بناءً على وجود DGW أو مباراة سهلة على ملعبه (H, صعوبة 2) مع فورمة عالية، واذكر إن كان الأفضل الانتظار لجولة مزدوجة لاحقاً.
+- عند السؤال عن الخواص المتبقية، اعطِ خطة واضحة لكل خاصية متبقية فقط (لا تقترح خاصية مستخدمة سابقاً).`;
+
+        options = { ...options, body: JSON.stringify(body) };
+      } catch (e) {}
+    }
+    return _prevFetch.call(this, url, options);
+  };
+
+  // Inject 2 quick buttons into the AI chat bar
+  const obs = new MutationObserver(() => {
+    const input = document.getElementById('ai-msg-input');
+    const sendBtn = document.getElementById('ai-send-btn');
+    if (!input || !sendBtn || document.getElementById('ai-chips-bar')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'ai-chips-bar';
+    bar.style.cssText = 'display:flex;gap:6px;padding:8px 12px 0;background:#0f172a;overflow-x:auto;';
+    bar.innerHTML = `
+      <button type="button" data-q="ما هو أفضل خيار وجولة لاستخدام Triple Captain من تشكيلتي خلال الـ 6 جولات القادمة؟ وهل أستخدمها الآن أم أنتظر؟" style="white-space:nowrap;background:#1e293b;color:#00ff87;border:1px solid #334155;border-radius:999px;padding:6px 10px;font-size:12px;cursor:pointer;">🎯 أفضل تريبل كابتن</button>
+      <button type="button" data-q="اعطني أفضل خطة وتوقيت لاستعمال الخواص المتبقية عندي (Chips) بناءً على تشكيلتي والـ 6 جولات القادمة." style="white-space:nowrap;background:#1e293b;color:#38bdf8;border:1px solid #334155;border-radius:999px;padding:6px 10px;font-size:12px;cursor:pointer;">🃏 خطة الخواص المتبقية</button>
+    `;
+    input.parentElement.parentElement.insertBefore(bar, input.parentElement);
+
+    bar.querySelectorAll('button').forEach((btn) => {
+      btn.onclick = () => {
+        input.value = btn.dataset.q;
+        sendBtn.click();
+      };
+    });
+  });
+  obs.observe(document.body, { childList: true, subtree: true });
+})();
 
